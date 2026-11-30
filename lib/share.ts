@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import * as schema from "./schema";
+import { readerFor } from "./path-access";
 
 /**
  * Shares are served from their own origin so that a shared document — which is
@@ -34,6 +35,12 @@ export async function resolveShare(token: string): Promise<ResolvedShare | null>
   const row = rows[0];
   if (!row) return null;
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return null;
+  // A link into a private folder stays live only while whoever created it is
+  // still on that folder's list: making a folder private, or taking someone off
+  // its list, quietly retires the links that were not theirs to keep.
+  if (!row.createdBy || !(await readerFor(row.createdBy, row.organizationId)).canRead(row.documentPath)) {
+    return null;
+  }
   return { orgId: row.organizationId, docPath: row.documentPath };
 }
 

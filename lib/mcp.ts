@@ -3,6 +3,7 @@ import { db } from "./db";
 import * as schema from "./schema";
 import { searchDocuments } from "./search";
 import { memberWorkspaces, requireMemberOf, type Workspace } from "./access";
+import { readerFor } from "./path-access";
 
 const BASE = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const BODY_CAP = 40_000;
@@ -118,12 +119,17 @@ export const tools: Tool[] = [
     async run(_args, ctx) {
       const all = await memberWorkspaces(ctx.userId);
       if (!all.length) return "You are not a member of any workspace yet.";
-      const counts = await db
-        .select({ orgId: schema.document.organizationId, n: sql<number>`count(*)::int` })
-        .from(schema.document)
-        .where(inArray(schema.document.organizationId, all.map((w) => w.id)))
-        .groupBy(schema.document.organizationId);
-      const byOrg = new Map<string, number>(counts.map((c) => [c.orgId, c.n]));
+      // Counts include only what the user can read: a private folder must not
+      // show up even as a number.
+      const counts = await Promise.all(all.map(async (w) => {
+        const reader = await readerFor(ctx.userId, w.id);
+        const [row] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(schema.document)
+          .where(and(eq(schema.document.organizationId, w.id), reader.where(schema.document.path)));
+        return [w.id, row?.n ?? 0] as const;
+      }));
+      const byOrg = new Map<string, number>(counts);
       return all
         .map((w) => {
           const n = byOrg.get(w.id) ?? 0;
@@ -153,7 +159,7 @@ export const tools: Tool[] = [
       const query = str(args, "query");
       if (!query) throw new ToolError("`query` is required");
       const ws = await resolveWorkspace(ctx, str(args, "workspace"));
-      const hits = await searchDocuments(ws.id, query, { limit: int(args, "limit", 10, 50) });
+      const hits = await searchDocuments(await readerFor(ctx.userId, ws.id), query, { limit: int(args, "limit", 10, 50) });
       if (!hits.length) return `No documents in ${ws.slug} match "${query}".`;
       return hits.map((h) => fmtEntry(ws.slug, h, h.snippet)).join("\n\n");
     },
@@ -172,7 +178,11 @@ export const tools: Tool[] = [
         .from(schema.document)
         .where(and(eq(schema.document.organizationId, ws.id), eq(schema.document.path, path)))
         .limit(1);
-      if (!rows.length) throw new ToolError(`No document at \`${path}\` in ${ws.slug}. Try search_documents or list_documents.`);
+      // A private document the user cannot read answers exactly like a missing one.
+      const reader = await readerFor(ctx.userId, ws.id);
+      if (!rows.length || !reader.canRead(path)) {
+        throw new ToolError(`No document at \`${path}\` in ${ws.slug}. Try search_documents or list_documents.`);
+      }
       const d = rows[0];
       const body = d.text.length > BODY_CAP ? d.text.slice(0, BODY_CAP) : d.text;
       const truncated = d.text.length > BODY_CAP
@@ -202,7 +212,8 @@ export const tools: Tool[] = [
       const ws = await resolveWorkspace(ctx, str(args, "workspace"));
       const prefix = str(args, "prefix");
       const tag = str(args, "tag");
-      const where = [eq(schema.document.organizationId, ws.id)];
+      const reader = await readerFor(ctx.userId, ws.id);
+      const where = [eq(schema.document.organizationId, ws.id), reader.where(schema.document.path)];
       if (prefix) where.push(like(schema.document.path, `${likeEscape(normalizePath(prefix))}%`));
       if (tag) where.push(sql`${schema.document.tags} @> ${JSON.stringify([tag])}::jsonb`);
       const rows = await db
@@ -226,19 +237,26 @@ export const tools: Tool[] = [
     inputSchema: pathInputSchema("Document path to walk from."),
     async run(args, ctx) {
       const { ws, path } = await resolveDocArgs(args, ctx);
+      const reader = await readerFor(ctx.userId, ws.id);
       const self = await db
         .select({ links: schema.document.links, title: schema.document.title })
         .from(schema.document)
         .where(and(eq(schema.document.organizationId, ws.id), eq(schema.document.path, path)))
         .limit(1);
-      if (!self.length) throw new ToolError(`No document at \`${path}\` in ${ws.slug}.`);
+      if (!self.length || !reader.canRead(path)) throw new ToolError(`No document at \`${path}\` in ${ws.slug}.`);
 
-      const outPaths = [...new Set(self[0].links.map(normalizePath))].filter((p) => p !== path);
+      // Neighbours in a private folder the user cannot read are left out
+      // entirely: not listed, not titled, not even reported as unresolved.
+      const outPaths = [...new Set(self[0].links.map(normalizePath))].filter((p) => p !== path && reader.canRead(p));
       const out = outPaths.length
         ? await db
             .select({ path: schema.document.path, title: schema.document.title })
             .from(schema.document)
-            .where(and(eq(schema.document.organizationId, ws.id), inArray(schema.document.path, outPaths)))
+            .where(and(
+              eq(schema.document.organizationId, ws.id),
+              inArray(schema.document.path, outPaths),
+              reader.where(schema.document.path),
+            ))
         : [];
       const back = await db
         .select({ path: schema.document.path, title: schema.document.title })
@@ -246,6 +264,7 @@ export const tools: Tool[] = [
         .where(and(
           eq(schema.document.organizationId, ws.id),
           sql`${schema.document.links} @> ${JSON.stringify([path])}::jsonb`,
+          reader.where(schema.document.path),
         ));
 
       const known = new Set(out.map((o) => o.path));
