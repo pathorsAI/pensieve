@@ -52,7 +52,8 @@ export function readableSql(rules: readonly AccessRule[], userId: string, pathCo
   const ordered = [...rules].sort((a, b) => b.prefix.length - a.prefix.length);
   const arms = ordered.map((r) =>
     sql`when (${pathCol} = ${r.prefix} or starts_with(${pathCol}, ${r.prefix + "/"})) then ${sql.raw(r.members.has(userId) ? "true" : "false")}`);
-  return sql`(case ${sql.join(arms, sql` `)} else true end)`;
+  const space = sql` `;
+  return sql`(case ${sql.join(arms, space)} else true end)`;
 }
 
 export type Reader = {

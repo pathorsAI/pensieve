@@ -74,7 +74,8 @@ export async function searchDocuments(
   const limit = Math.min(100, Math.max(1, Math.trunc(opts?.limit ?? 30)));
   // Private folders are excluded in SQL, before ranking and LIMIT, so a hidden
   // document can neither appear, leak its title or snippet, nor crowd out a hit.
-  const where = sql`${filterSql(cleanFilters(opts ?? {}))} and ${reader.where(sql`path`)}`;
+  const pathCol = sql`path`;
+  const where = sql`${filterSql(cleanFilters(opts ?? {}))} and ${reader.where(pathCol)}`;
   const pat = "%" + esc(query) + "%";
   const cjk = CJK.test(query);
 
