@@ -86,4 +86,11 @@ trusted authors. Don't sync HTML you wouldn't run in your teammates' browsers.
 The MCP server is bound to the same membership — a connected model reads what
 the user who connected it can read, and nothing is writable through it.
 
+Private folders (workspace settings → Private folders) narrow a path prefix
+such as `/core` to a named list of members, across the document view, assets,
+search, the graph and backlinks, MCP and share links. That only governs what
+Pensieve serves: sync private material from its own **private** GitHub repo
+mounted at that prefix (a workspace can have several sync sources), or anyone
+who can read the main docs repo on GitHub reads it there instead.
+
 MIT © Pathors
