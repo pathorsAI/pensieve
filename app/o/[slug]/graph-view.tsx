@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { ExternalLink, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
+import { ExternalLink, Lock, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -8,7 +8,7 @@ import { SearchPalette } from "@/components/search-palette";
 import { cleanFilters, filterDocs, hasFilters, isSearchable, monthOptions, normTag, tagOptions, type FindFilters } from "@/lib/find";
 import { ShareButton } from "./share-button";
 
-type Node = { id: string; title: string; date?: string | null; dir: string; tags: string[]; x?: number; y?: number; vx?: number; vy?: number };
+type Node = { id: string; title: string; date?: string | null; dir: string; tags: string[]; private?: boolean; x?: number; y?: number; vx?: number; vy?: number };
 type Edge = { from: string; to: string };
 type Hit = { path: string; title: string; date: string | null; tags: string[]; snippet: string; marked: string };
 type Tree = { name: string; path: string; folders: Tree[]; docs: Node[]; count: number };
@@ -133,6 +133,12 @@ const DOC_HREF = /^\/o\/[^/]+\/d(\/.+)$/;
 
 type OpenDoc = (path: string, title: string) => void;
 
+/** Marks a document in a private folder; /api/graph only flags paths the viewer can read. */
+function PrivateMark() {
+  return <Lock aria-label="private" className="inline-block shrink-0"
+    style={{ width: 11, height: 11, color: "var(--ink-3)", marginRight: 5, verticalAlign: "-1px" }} />;
+}
+
 function DocLink({ slug, n, depth, active, onOpen }: Readonly<{
   slug: string; n: Node; depth: number; active: boolean; onOpen: OpenDoc;
 }>) {
@@ -141,7 +147,7 @@ function DocLink({ slug, n, depth, active, onOpen }: Readonly<{
       style={{ display: "block", padding: `6px 18px 6px ${20 + depth * 14}px`, textDecoration: "none",
         color: active ? "var(--accent-2)" : "var(--ink-2)", fontSize: 13.5, lineHeight: 1.35,
         background: active ? "var(--accent-wash)" : undefined }}>
-      {n.title}
+      {n.private && <PrivateMark />}{n.title}
       <span className="mono" style={{ fontSize: 10, color: "var(--ink-3)", marginLeft: 7 }}>{n.date}</span>
     </a>
   );
@@ -157,8 +163,8 @@ function RelLink({ slug, n, onOpen }: Readonly<{ slug: string; n: Node; onOpen: 
 }
 
 /** One row in the results list: title, date · path, snippet, clickable tags. */
-function ResultRow({ slug, path, title, date, tags, snippet, activeTag, onTag, onOpen }: Readonly<{
-  slug: string; path: string; title: string; date?: string | null; tags: string[]; snippet?: string;
+function ResultRow({ slug, path, title, date, tags, snippet, locked, activeTag, onTag, onOpen }: Readonly<{
+  slug: string; path: string; title: string; date?: string | null; tags: string[]; snippet?: string; locked?: boolean;
   activeTag: string | null; onTag: (t: string) => void; onOpen: OpenDoc;
 }>) {
   const shown = [...new Set(tags.map(normTag))].slice(0, 4);
@@ -166,7 +172,7 @@ function ResultRow({ slug, path, title, date, tags, snippet, activeTag, onTag, o
     <div style={{ padding: "8px 18px", borderBottom: "1px solid var(--rule-soft)" }}>
       <a href={`/o/${slug}/d${path}`} onClick={(e) => { e.preventDefault(); onOpen(path, title); }}
         style={{ display: "block", textDecoration: "none", color: "var(--ink)", fontSize: 13.5, lineHeight: 1.4 }}>
-        {title}
+        {locked && <PrivateMark />}{title}
       </a>
       <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-3)", marginTop: 2, overflow: "hidden",
         textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={path}>
@@ -383,6 +389,7 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
   }, [visible, openDoc]);
 
   const tree = useMemo(() => (graph ? buildTree(graph.nodes) : null), [graph]);
+  const privatePaths = useMemo(() => new Set(graph?.nodes.filter((n) => n.private).map((n) => n.id) ?? []), [graph]);
   const recent = useMemo(() => (graph ? [...graph.nodes]
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 12)
     .map((n) => ({ path: n.id, title: n.title, date: n.date })) : []), [graph]);
@@ -434,7 +441,7 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
               <div className="sub" style={{ padding: "10px 18px 4px" }}>搜尋結果 · {hits.length}</div>
               {hits.map((h) => (
                 <ResultRow key={h.path} slug={slug} path={h.path} title={h.title} date={h.date} tags={h.tags}
-                  snippet={h.snippet} activeTag={filters.tag ?? null} onTag={pickTag} onOpen={open} />
+                  snippet={h.snippet} locked={privatePaths.has(h.path)} activeTag={filters.tag ?? null} onTag={pickTag} onOpen={open} />
               ))}
               {!hits.length && (
                 <div style={{ padding: "10px 18px", fontSize: 12.5, color: "var(--ink-3)" }}>
@@ -448,7 +455,7 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
               <div className="sub" style={{ padding: "10px 18px 4px" }}>符合篩選 · {browsed.length}（新→舊）</div>
               {browsed.map((n) => (
                 <ResultRow key={n.id} slug={slug} path={n.id} title={n.title} date={n.date} tags={n.tags}
-                  activeTag={filters.tag ?? null} onTag={pickTag} onOpen={open} />
+                  locked={n.private} activeTag={filters.tag ?? null} onTag={pickTag} onOpen={open} />
               ))}
             </div>
           )}
