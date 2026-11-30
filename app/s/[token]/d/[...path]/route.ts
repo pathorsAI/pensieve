@@ -40,6 +40,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string;
 
   // anything else must be an asset this document actually references
   if (!referencedAssets(doc.html, share.docPath).has(rawPath)) return notFound();
+  if (!share.creatorCanRead(rawPath)) return notFound();
   const assets = await db.select().from(schema.asset).where(and(
     eq(schema.asset.organizationId, share.orgId), eq(schema.asset.path, rawPath))).limit(1);
   if (!assets.length) return notFound();

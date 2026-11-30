@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import * as schema from "./schema";
+import { readerFor } from "./path-access";
 
 /**
  * Shares are served from their own origin so that a shared document — which is
@@ -22,7 +23,11 @@ export function newShareToken() {
 
 const TOKEN_RE = /^[a-f0-9]{40}$/;
 
-export type ResolvedShare = { orgId: string; docPath: string };
+export type ResolvedShare = {
+  orgId: string; docPath: string;
+  /** May the share's creator read this path? Assets the document pulls in from a private folder are checked with it. */
+  creatorCanRead: (path: string) => boolean;
+};
 
 /**
  * Token -> document. Returns null for unknown, malformed or expired tokens
@@ -34,7 +39,13 @@ export async function resolveShare(token: string): Promise<ResolvedShare | null>
   const row = rows[0];
   if (!row) return null;
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return null;
-  return { orgId: row.organizationId, docPath: row.documentPath };
+  // A link into a private folder stays live only while whoever created it is
+  // still on that folder's list: making a folder private, or taking someone off
+  // its list, quietly retires the links that were not theirs to keep.
+  // A creator whose account is gone (createdBy null) can be on no list.
+  const creator = await readerFor(row.createdBy ?? "", row.organizationId);
+  if (!creator.canRead(row.documentPath)) return null;
+  return { orgId: row.organizationId, docPath: row.documentPath, creatorCanRead: creator.canRead };
 }
 
 export const ASSET_EXT = /\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|pdf)$/i;

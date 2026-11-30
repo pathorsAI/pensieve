@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { cleanFilters, type FindFilters } from "./find";
+import type { Reader } from "./path-access";
 
 export type Hit = {
   path: string; title: string; date: string | null; tags: string[];
@@ -65,12 +66,16 @@ function toHits(rows: Row[], q: string): Hit[] {
  * as often as the Chinese title.
  */
 export async function searchDocuments(
-  orgId: string, q: string, opts?: { limit?: number } & FindFilters
+  reader: Reader, q: string, opts?: { limit?: number } & FindFilters
 ): Promise<Hit[]> {
+  const orgId = reader.orgId;
   const query = q.trim();
   if (!query) return [];
   const limit = Math.min(100, Math.max(1, Math.trunc(opts?.limit ?? 30)));
-  const where = filterSql(cleanFilters(opts ?? {}));
+  // Private folders are excluded in SQL, before ranking and LIMIT, so a hidden
+  // document can neither appear, leak its title or snippet, nor crowd out a hit.
+  const pathCol = sql`path`;
+  const where = sql`${filterSql(cleanFilters(opts ?? {}))} and ${reader.where(pathCol)}`;
   const pat = "%" + esc(query) + "%";
   const cjk = CJK.test(query);
 

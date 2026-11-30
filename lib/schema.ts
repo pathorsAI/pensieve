@@ -145,6 +145,29 @@ export const asset = pgTable("asset", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (t) => [uniqueIndex("asset_org_path").on(t.organizationId, t.path)]);
 
+// ---- private folders ----
+// A rule makes everything at or under `pathPrefix` (documents and assets alike)
+// readable only by the users listed in path_access_member. Paths without a rule
+// stay visible to every workspace member. Nested rules: the longest matching
+// prefix wins. Every read goes through lib/path-access.ts — never query these
+// tables to make an access decision anywhere else.
+export const pathAccess = pgTable("path_access", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  pathPrefix: text("path_prefix").notNull(),   // "/core", no trailing slash, never "/"
+  createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("path_access_org_prefix").on(t.organizationId, t.pathPrefix)]);
+
+export const pathAccessMember = pgTable("path_access_member", {
+  pathAccessId: text("path_access_id").notNull().references(() => pathAccess.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+}, (t) => [
+  uniqueIndex("path_access_member_pair").on(t.pathAccessId, t.userId),
+  index("path_access_member_user_idx").on(t.userId),
+]);
+
 // ---- public sharing ----
 // A share row IS the capability: its id is the unguessable token in the URL, so
 // revoking a link means deleting the row. One live share per (org, document) —

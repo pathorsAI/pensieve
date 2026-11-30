@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import * as schema from "@/lib/schema";
 import { requireMember } from "@/lib/access";
 import { newShareToken, shareUrl } from "@/lib/share";
+import { readerFor } from "@/lib/path-access";
 
 /** GET /api/shares?org=<slug> — every live share in the workspace. */
 export async function GET(req: Request) {
@@ -17,7 +18,11 @@ export async function GET(req: Request) {
     .from(schema.share)
     .where(eq(schema.share.organizationId, access.org.id));
 
-  return NextResponse.json({ shares: rows.map((r) => ({ ...r, url: shareUrl(r.id) })) });
+  // The list names document paths, so shares inside a private folder are only
+  // listed for the people on that folder's list.
+  const reader = await readerFor(access.user.id, access.org.id);
+  const visible = reader.filter(rows, (r) => r.path);
+  return NextResponse.json({ shares: visible.map((r) => ({ ...r, url: shareUrl(r.id) })) });
 }
 
 /**
@@ -35,6 +40,11 @@ export async function POST(req: Request) {
 
   const path = (body.path ?? "").replace(/\.(html|md)$/, "");
   if (!path.startsWith("/")) return NextResponse.json({ error: "bad path" }, { status: 400 });
+
+  // Inside a private folder only the people on its list may publish (or
+  // revoke) a share link; anyone else gets the same 404 as a missing document.
+  const reader = await readerFor(access.user.id, access.org.id);
+  if (!reader.canRead(path)) return NextResponse.json({ error: "no such document" }, { status: 404 });
 
   const owned = and(eq(schema.share.organizationId, access.org.id),
     eq(schema.share.documentPath, path));
