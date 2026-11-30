@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { PrivateFolders } from "./private-folders";
 
 type Source = { id: string; repo: string | null; branch: string | null; folder: string | null; mount: string; lastSyncAt: string | null };
 
@@ -221,6 +222,8 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
           }
         }}>Add domain</Button>
       </div>}
+
+      <PrivateFolders slug={slug} />
     </main>
   );
 }
