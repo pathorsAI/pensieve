@@ -1,6 +1,6 @@
 // @ts-ignore Bun exposes this module at runtime; the app intentionally does not ship Bun's ambient types.
 import { describe, expect, test } from "bun:test";
-import { decide, makeReader, normalizePrefix, ruleFor, underPrefix, type AccessRule } from "./path-access";
+import { decide, makeReader, normalizePrefix, ruleFor, underPrefix, type AccessRule } from "./path-rules";
 
 const rule = (prefix: string, ...members: string[]): AccessRule => ({ id: prefix, prefix, members: new Set(members) });
 
