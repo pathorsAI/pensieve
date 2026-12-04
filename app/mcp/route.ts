@@ -64,7 +64,8 @@ async function handler(req: Request, claims: { sub?: unknown }): Promise<Respons
         serverInfo: SERVER_INFO,
         instructions:
           "Pensieve is this team's HTML knowledge base. Search or browse a workspace, read a document by path, " +
-          "then follow related_documents to walk the link graph. Every result carries a citable URL.",
+          "then follow related_documents to walk the link graph. Every result carries a citable URL. " +
+          "share_document creates the public link for someone outside the workspace; list_shares and revoke_share manage them.",
       });
     }
     // Notifications get no body at all; anything else here is a client bug we can ignore.

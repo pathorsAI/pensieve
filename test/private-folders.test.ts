@@ -301,6 +301,57 @@ describe("/api/shares and share links", () => {
   });
 });
 
+describe("MCP share tools", () => {
+  test("unlisted member cannot share, see or revoke a private share; same answer as a missing doc", async () => {
+    const r = await mcp(bob.id, "share_document", { workspace: "acme", path: "/core/salary" });
+    expect(r.isError).toBe(true);
+    const missing = await mcp(bob.id, "share_document", { workspace: "acme", path: "/core/nope" });
+    expect(r.text.replace("/core/salary", "X")).toBe(missing.text.replace("/core/nope", "X"));
+    const rv = await mcp(bob.id, "revoke_share", { workspace: "acme", path: "/core/salary" });
+    expect(rv.isError).toBe(true);
+    const list = await mcp(bob.id, "list_shares", { workspace: "acme" });
+    expectNoSecrets(list.text);
+  });
+
+  test("outsider is turned away at the workspace", async () => {
+    const r = await mcp(outsider.id, "share_document", { workspace: "acme", path: "/notes/public" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("No workspace");
+  });
+
+  test("share -> same URL as the app, link serves, list shows it, revoke kills it", async () => {
+    const r = await mcp(alice.id, "share_document", { workspace: "plain", path: "notes/public.html" });
+    expect(r.isError).toBe(false);
+    const url = /\S*\/s\/([a-f0-9]{40})/.exec(r.text);
+    expect(url).not.toBeNull();
+    const token = url![1];
+
+    signInAs(alice);
+    const app = await (await sharesRoute.POST(json("POST", "/api/shares", { org: "plain", path: "/notes/public" }))).json() as { token: string };
+    expect(app.token).toBe(token);
+    const again = await mcp(alice.id, "share_document", { workspace: "plain", path: "/notes/public" });
+    expect(again.text).toContain("Already shared");
+    expect(again.text).toContain(token);
+
+    expect(await resolveShare(token)).not.toBeNull();
+    const listed = await mcp(bob.id, "list_shares", { workspace: "plain", path: "/notes/public" });
+    expect(listed.text).toContain(token);
+
+    const rv = await mcp(bob.id, "revoke_share", { workspace: "plain", path: "/notes/public" });
+    expect(rv.text).toContain("Revoked");
+    expect(await resolveShare(token)).toBeNull();
+    const twice = await mcp(bob.id, "revoke_share", { workspace: "plain", path: "/notes/public" });
+    expect(twice.text).toContain("was not shared");
+    const none = await mcp(bob.id, "list_shares", { workspace: "plain", path: "/notes/public" });
+    expect(none.text).toContain("is not shared");
+  });
+
+  test("cannot share a document that does not exist", async () => {
+    const r = await mcp(alice.id, "share_document", { workspace: "plain", path: "/does/not/exist" });
+    expect(r.isError).toBe(true);
+  });
+});
+
 describe("/api/path-access (settings)", () => {
   test("plain members can neither read nor change the rules", async () => {
     signInAs(bob);

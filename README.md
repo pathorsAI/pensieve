@@ -45,11 +45,15 @@ In Claude.ai, add the same URL as a custom connector. Either way you sign in wit
 Google and approve a consent screen — OAuth 2.1, so the model sees exactly the
 workspaces you are a member of and nothing else.
 
-Five tools: `list_workspaces`, `search_documents`, `read_document`,
+Reading: `list_workspaces`, `search_documents`, `read_document`,
 `list_documents`, `related_documents`. The last returns outgoing links and
 backlinks, so a model can walk the graph instead of only grepping it. Every
 result carries the document's canonical URL, so the answer cites a link a human
 can open.
+
+Sharing: `share_document`, `list_shares`, `revoke_share` — the same public links
+as the Share button, with the same rules (lib/share.ts), so an agent can hand a
+client a URL without anyone clicking through the app.
 
 ## Stack
 
@@ -84,7 +88,8 @@ PKCS#8 (`openssl pkcs8 -topk8 -nocrypt -in app.pem`) and set
 Documents are rendered as-is on the workspace origin: workspace members are
 trusted authors. Don't sync HTML you wouldn't run in your teammates' browsers.
 The MCP server is bound to the same membership — a connected model reads what
-the user who connected it can read, and nothing is writable through it.
+the user who connected it can read. The only thing it can change is share links,
+under exactly the rules the Share button follows; documents stay read-only.
 
 Private folders (workspace settings → Private folders) narrow a path prefix
 such as `/core` to a named list of members, across the document view, assets,
