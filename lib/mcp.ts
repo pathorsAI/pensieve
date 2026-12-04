@@ -4,6 +4,7 @@ import * as schema from "./schema";
 import { searchDocuments } from "./search";
 import { memberWorkspaces, requireMemberOf, type Workspace } from "./access";
 import { readerFor } from "./path-access";
+import { createShare, listShares, revokeShare } from "./share";
 
 const BASE = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 const BODY_CAP = 40_000;
@@ -22,6 +23,9 @@ export type Tool = {
 };
 
 const docUrl = (slug: string, path: string) => `${BASE}/o/${slug}/d${path}`;
+
+/** Share URLs are absolute in production (SHARE_HOST); in local dev they are origin-relative. */
+const absolute = (url: string) => (url.startsWith("/") ? `${BASE}${url}` : url);
 
 /** Documents are keyed by extension-less absolute paths; accept the sloppy forms too. */
 function normalizePath(raw: string): string {
@@ -279,6 +283,66 @@ export const tools: Tool[] = [
         dangling.length ? `unresolved links: ${dangling.join(", ")}` : null,
       ].filter(Boolean);
       return parts.length > 1 ? parts.join("\n\n") : `${self[0].title} [${path}] has no neighbours in the link graph.`;
+    },
+  },
+  {
+    name: "share_document",
+    title: "Create a public share link",
+    description:
+      "Create the public share link for one document — the same link the Share button in the Pensieve app creates. " +
+      "Anyone holding the URL can read the document without signing in, so only use this when the user asked to share it " +
+      "with someone outside the workspace. Returns the existing link if the document is already shared. " +
+      "Revoke it with revoke_share.",
+    inputSchema: pathInputSchema('Document path to share, e.g. "/clients/acme/proposal".'),
+    async run(args, ctx) {
+      const { ws, path } = await resolveDocArgs(args, ctx);
+      const r = await createShare(ctx.userId, ws.id, path);
+      if (!r.ok) throw new ToolError(`No document at \`${path}\` in ${ws.slug}. Try search_documents or list_documents.`);
+      const what = r.created ? "Created a public share link" : "Already shared";
+      return `${what} for [${path}] in ${ws.slug}. Anyone with this URL can read it, no sign-in:\n${absolute(r.url)}`;
+    },
+  },
+  {
+    name: "list_shares",
+    title: "List public share links",
+    description:
+      "List the live public share links in a workspace (document path, URL, creation date). " +
+      "Pass `path` to check whether one document is shared.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: workspaceArg,
+        path: { type: "string", description: "Only the share for this document path." },
+      },
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      const ws = await resolveWorkspace(ctx, str(args, "workspace"));
+      const raw = str(args, "path");
+      const only = raw ? normalizePath(raw) : undefined;
+      const rows = (await listShares(ctx.userId, ws.id)).filter((r) => !only || r.path === only);
+      if (!rows.length) return only ? `[${only}] in ${ws.slug} is not shared.` : `No public share links in ${ws.slug}.`;
+      return rows
+        .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((r) => {
+          const expires = r.expiresAt ? `, expires ${r.expiresAt.toISOString().slice(0, 10)}` : "";
+          return `[${r.path}]  shared ${r.createdAt.toISOString().slice(0, 10)}${expires}\n  ${absolute(r.url)}`;
+        })
+        .join("\n\n");
+    },
+  },
+  {
+    name: "revoke_share",
+    title: "Revoke a public share link",
+    description:
+      "Revoke a document's public share link, like \"取消分享\" in the app. The old URL stops working immediately; " +
+      "sharing again later mints a new URL.",
+    inputSchema: pathInputSchema("Document path whose share link to revoke."),
+    async run(args, ctx) {
+      const { ws, path } = await resolveDocArgs(args, ctx);
+      const r = await revokeShare(ctx.userId, ws.id, path);
+      if (!r.ok) throw new ToolError(`No document at \`${path}\` in ${ws.slug}.`);
+      return r.revoked ? `Revoked the share link for [${path}] in ${ws.slug}.` : `[${path}] in ${ws.slug} was not shared.`;
     },
   },
 ];

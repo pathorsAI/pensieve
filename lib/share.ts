@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "./db";
 import * as schema from "./schema";
 import { readerFor } from "./path-access";
@@ -19,6 +19,68 @@ export function shareUrl(token: string) {
 export function newShareToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(20));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Share-link operations, shared by the in-app Share button (/api/shares) and
+ * the MCP tools, so both enforce the same rules: the caller must already be a
+ * member of the workspace (checked by each caller), and inside a private folder
+ * only the people on its list may see, create or revoke a link.
+ */
+export type ShareInfo = { id: string; path: string; url: string; createdAt: Date; expiresAt: Date | null };
+
+/** Every live share in the workspace that this user may know about. */
+export async function listShares(userId: string, orgId: string): Promise<ShareInfo[]> {
+  const rows = await db
+    .select({ id: schema.share.id, path: schema.share.documentPath,
+      createdAt: schema.share.createdAt, expiresAt: schema.share.expiresAt })
+    .from(schema.share)
+    .where(eq(schema.share.organizationId, orgId));
+  // The list names document paths, so shares inside a private folder are only
+  // listed for the people on that folder's list.
+  const reader = await readerFor(userId, orgId);
+  return reader.filter(rows, (r) => r.path).map((r) => ({ ...r, url: shareUrl(r.id) }));
+}
+
+export type ShareFailure = { ok: false; error: "no such document" };
+
+/**
+ * Create the share link for one document, or return the one that already
+ * exists. `path` is the extension-less absolute document path.
+ */
+export async function createShare(userId: string, orgId: string, path: string):
+  Promise<{ ok: true; token: string; url: string; created: boolean } | ShareFailure> {
+  // Inside a private folder only the people on its list may publish a share
+  // link; anyone else gets the same answer as a missing document.
+  const reader = await readerFor(userId, orgId);
+  if (!reader.canRead(path)) return { ok: false, error: "no such document" };
+
+  // only documents that exist may be shared — otherwise a typo mints a live
+  // token pointing at a path a later sync could fill in
+  const docs = await db.select({ id: schema.document.id }).from(schema.document)
+    .where(and(eq(schema.document.organizationId, orgId), eq(schema.document.path, path))).limit(1);
+  if (!docs.length) return { ok: false, error: "no such document" };
+
+  const existing = await db.select({ id: schema.share.id }).from(schema.share)
+    .where(and(eq(schema.share.organizationId, orgId), eq(schema.share.documentPath, path))).limit(1);
+  if (existing.length) return { ok: true, token: existing[0].id, url: shareUrl(existing[0].id), created: false };
+
+  const token = newShareToken();
+  await db.insert(schema.share).values({
+    id: token, organizationId: orgId, documentPath: path, visibility: "link", createdBy: userId,
+  });
+  return { ok: true, token, url: shareUrl(token), created: true };
+}
+
+/** Revoke a document's share link; the token dies with the row. */
+export async function revokeShare(userId: string, orgId: string, path: string):
+  Promise<{ ok: true; revoked: boolean } | ShareFailure> {
+  const reader = await readerFor(userId, orgId);
+  if (!reader.canRead(path)) return { ok: false, error: "no such document" };
+  const gone = await db.delete(schema.share)
+    .where(and(eq(schema.share.organizationId, orgId), eq(schema.share.documentPath, path)))
+    .returning({ id: schema.share.id });
+  return { ok: true, revoked: gone.length > 0 };
 }
 
 const TOKEN_RE = /^[a-f0-9]{40}$/;
