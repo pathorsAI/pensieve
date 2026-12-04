@@ -323,7 +323,7 @@ export const tools: Tool[] = [
       const rows = (await listShares(ctx.userId, ws.id)).filter((r) => !only || r.path === only);
       if (!rows.length) return only ? `[${only}] in ${ws.slug} is not shared.` : `No public share links in ${ws.slug}.`;
       return rows
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .map((r) => {
           const expires = r.expiresAt ? `, expires ${r.expiresAt.toISOString().slice(0, 10)}` : "";
           return `[${r.path}]  shared ${r.createdAt.toISOString().slice(0, 10)}${expires}\n  ${absolute(r.url)}`;
