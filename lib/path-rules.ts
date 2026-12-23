@@ -60,6 +60,12 @@ export type Reader = {
   userId: string;
   orgId: string;
   canRead(path: string): boolean;
+  /**
+   * May a page showing `from` also carry `path`? Documents run scripts, so
+   * whatever a page carries is in its author's hands: on top of canRead, `path`
+   * must be readable by everyone who can read `from`.
+   */
+  canReadFrom(from: string, path: string): boolean;
   /** Whether a path sits under any private rule (for the lock icon). Only meaningful for paths the caller can read. */
   isPrivate(path: string): boolean;
   filter<T>(rows: readonly T[], pathOf: (row: T) => string): T[];
@@ -71,6 +77,13 @@ export function makeReader(userId: string, orgId: string, rules: readonly Access
     userId,
     orgId,
     canRead: (path) => decide(path, rules, userId),
+    canReadFrom: (from, path) => {
+      if (!decide(path, rules, userId)) return false;
+      const inner = ruleFor(path, rules);
+      if (!inner) return true;
+      const outer = ruleFor(from, rules);
+      return !!outer && [...outer.members].every((m) => inner.members.has(m));
+    },
     isPrivate: (path) => ruleFor(path, rules) !== null,
     filter: (rows, pathOf) => rows.filter((r) => decide(pathOf(r), rules, userId)),
     where: (pathCol) => readableSql(rules, userId, pathCol),

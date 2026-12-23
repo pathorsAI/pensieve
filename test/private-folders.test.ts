@@ -20,6 +20,8 @@ const sharesRoute = await import("../app/api/shares/route");
 const pathAccessRoute = await import("../app/api/path-access/route");
 const shareDocRoute = await import("../app/s/[token]/d/[...path]/route");
 const shareLanding = await import("../app/s/[token]/route");
+const frameRoute = await import("../app/v/[token]/d/[...path]/route");
+const docFrameApi = await import("../app/api/doc-frame/route");
 const { callTool } = await import("../lib/mcp");
 const { resolveShare } = await import("../lib/share");
 
@@ -64,6 +66,14 @@ async function getDoc(slug: string, path: string) {
   const parts = path.split("/").filter(Boolean);
   return docRoute.GET(req(`/o/${slug}/d${path}`), { params: Promise.resolve({ slug, path: parts }) });
 }
+const frameSrc = async (slug: string, path: string) =>
+  docFrameApi.GET(req(`/api/doc-frame?${new URLSearchParams({ org: slug, path })}`));
+/** What the reader's browser puts in the isolated frame: `at` swaps in another path under the same token. */
+async function getFrame(slug: string, path: string, at = path) {
+  const { src } = await (await frameSrc(slug, path)).json() as { src: string };
+  const token = new URL(src).pathname.split("/")[2];
+  return frameRoute.GET(req(`/v/${token}/d${at}`), { params: Promise.resolve({ token, path: at.split("/").filter(Boolean) }) });
+}
 async function search(slug: string, q: string, extra = "") {
   const r = await searchRoute.GET(req(`/api/search?org=${slug}&q=${encodeURIComponent(q)}${extra}`));
   return { status: r.status, text: await r.text() };
@@ -96,6 +106,7 @@ describe("document + asset route", () => {
       const r = await getDoc("acme", p);
       expect(r.status).toBe(404);
       expectNoSecrets(await r.text());
+      expect((await frameSrc("acme", p)).status).toBe(404);
     }
     const missing = await getDoc("acme", "/core/does-not-exist");
     expect(missing.status).toBe(404);
@@ -105,14 +116,15 @@ describe("document + asset route", () => {
     signInAs(bob);
     const r = await getDoc("acme", "/corex/note");
     expect(r.status).toBe(200);
-    expect(await r.text()).toContain("Corex note");
+    expect(await (await getFrame("acme", "/corex/note")).text()).toContain("zebra corex is not core");
   });
 
   test("listed member reads docs and assets normally", async () => {
     signInAs(alice);
     const d = await getDoc("acme", "/core/salary");
     expect(d.status).toBe(200);
-    expect(await d.text()).toContain("Salary bands 2027");
+    expect(await (await getFrame("acme", "/core/salary")).text()).toContain("zebra quarterly payroll");
+    expect((await getFrame("acme", "/core/salary", "/core/chart.png")).status).toBe(200);
     const a = await getDoc("acme", "/core/chart.png");
     expect(a.status).toBe(200);
     expect(a.headers.get("content-type")).toBe("image/png");
@@ -122,6 +134,53 @@ describe("document + asset route", () => {
     signInAs(bob);
     expect((await getDoc("plain", "/core/salary")).status).toBe(200);
     expect((await getDoc("plain", "/core/chart.png")).status).toBe(200);
+  });
+});
+
+describe("document frame", () => {
+  test("a team document carries no private title or file, even for a listed reader", async () => {
+    signInAs(alice);
+    const html = await (await getFrame("acme", "/notes/public")).text();
+    expect(html).toContain("Corex note");  // team neighbours stay
+    expectNoSecrets(html.replaceAll("/core/chart.png", ""));  // the document's own <img>
+    expect((await getFrame("acme", "/notes/public", "/core/chart.png")).status).toBe(404);
+    expect((await getFrame("acme", "/notes/public", "/notes/style.css")).status).toBe(200);
+  });
+
+  test("a private document still lists its neighbours", async () => {
+    signInAs(alice);
+    const html = await (await getFrame("acme", "/core/salary")).text();
+    expect(html).toContain("Public zebra notes");
+  });
+
+  test("a token opens its own document only, and dies with membership or the list", async () => {
+    signInAs(alice);
+    expect((await getFrame("acme", "/notes/public", "/core/salary")).status).toBe(404);
+    expect((await getFrame("acme", "/notes/public", "/corex/note")).status).toBe(404);
+    const { src } = await (await frameSrc("acme", "/core/salary")).json() as { src: string };
+    const token = new URL(src).pathname.split("/")[2];
+    const open = (t = token) => frameRoute.GET(req(`/v/${t}/d/core/salary`), { params: Promise.resolve({ token: t, path: ["core", "salary"] }) });
+    expect((await open()).status).toBe(200);
+    expect((await open(token.slice(0, -4) + "AAAA")).status).toBe(404);
+    expect((await open("nonsense")).status).toBe(404);
+
+    const { and, eq } = await import("drizzle-orm");
+    const mine = and(eq(schema.member.organizationId, "org-acme"), eq(schema.member.userId, alice.id));
+    const [row] = await db.delete(schema.member).where(mine).returning();
+    expect((await open()).status).toBe(404);
+    await db.insert(schema.member).values(row);
+
+    const list = and(eq(schema.pathAccessMember.userId, alice.id));
+    const rows = await db.delete(schema.pathAccessMember).where(list).returning();
+    expect((await open()).status).toBe(404);
+    await db.insert(schema.pathAccessMember).values(rows);
+
+    const real = Date.now;
+    try {
+      Date.now = () => real() + 16 * 60 * 1000;
+      expect((await open()).status).toBe(404);
+    } finally { Date.now = real; }
+    expect((await open()).status).toBe(200);
   });
 });
 
