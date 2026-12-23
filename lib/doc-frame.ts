@@ -104,7 +104,9 @@ async function related(orgId: string, path: string, links: string[], reader: Rea
 /** Root-relative references: documents to their app URL, assets to the signed prefix. */
 export function rewriteForFrame(html: string, o: { slug: string; appOrigin: string; base: string }) {
   return html.replaceAll(/(href|src)="(\/(?!\/)[^"]*)"/g, (whole, attr: string, ref: string) => {
-    const [, path, rest] = /^([^?#]*)(.*)$/s.exec(ref)!;
+    const cut = ref.search(/[?#]/);
+    const path = cut < 0 ? ref : ref.slice(0, cut);
+    const rest = ref.slice(path.length);
     if (ASSET_EXT.test(path)) return `${attr}="${o.base}${ref}"`;
     if (attr === "src" || path === "/") return whole;
     if (path.startsWith("/o/")) return `href="${o.appOrigin}${ref}"`;

@@ -40,8 +40,8 @@ export function inline(fn: (...args: never[]) => unknown, ...args: unknown[]) {
  */
 export function storageShim(appOrigin: string) {
   let seed: [string, string][] = [];
-  try { seed = JSON.parse(window.name).pnsvStore ?? []; } catch { /* opened without a host */ }
-  window.name = "";  // must not travel to whatever the frame shows next
+  try { seed = JSON.parse(globalThis.window.name).pnsvStore ?? []; } catch { /* opened without a host */ }
+  globalThis.window.name = "";  // must not travel to whatever the frame shows next
   const make = (entries: [string, string][], save: (k: string | null, v: string | null) => void) => {
     const m = new Map(entries);
     const api: Record<string, unknown> = {
@@ -52,7 +52,10 @@ export function storageShim(appOrigin: string) {
       key: (i: number) => [...m.keys()][i] ?? null,
     };
     return new Proxy(api, {
-      get: (t, k) => (k === "length" ? m.size : typeof k === "string" && !(k in t) ? m.get(k) : t[k as string]),
+      get: (t, k) => {
+        if (k === "length") return m.size;
+        return typeof k === "string" && !(k in t) ? m.get(k) : t[k as string];
+      },
       set: (_t, k, v) => { (api.setItem as (k: unknown, v: unknown) => void)(k, v); return true; },
       has: (t, k) => k in t || m.has(String(k)),
       deleteProperty: (_t, k) => { (api.removeItem as (k: unknown) => void)(k); return true; },
@@ -62,15 +65,15 @@ export function storageShim(appOrigin: string) {
     });
   };
   const local = make(seed, (k, v) => {
-    if (parent !== window) parent.postMessage({ pnsvStore: { k, v } }, appOrigin);
+    if (parent !== globalThis.window) parent.postMessage({ pnsvStore: { k, v } }, appOrigin);
   });
-  Object.defineProperty(window, "localStorage", { configurable: true, value: local });
-  Object.defineProperty(window, "sessionStorage", { configurable: true, value: make([], () => {}) });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: local });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: make([], () => {}) });
 }
 
 /** Links, ⌘K, fragments, printing and the backlinks box, from inside the frame. */
 export function docScript(o: DocScriptOptions) {
-  const send = (m: unknown) => { if (parent !== window) parent.postMessage(m, o.appOrigin); };
+  const send = (m: unknown) => { if (parent !== globalThis.window) parent.postMessage(m, o.appOrigin); };
 
   const st = document.createElement("style");
   st.textContent = ":root{scrollbar-width:thin} ::-webkit-scrollbar{width:8px;height:8px} ::-webkit-scrollbar-track{background:transparent} ::-webkit-scrollbar-thumb{background:rgba(127,138,148,.5);border-radius:8px} .pnsv-links{max-width:900px;margin:48px auto 0;padding:20px 24px 8px;border-top:1px solid rgba(127,138,137,.35);font-family:-apple-system,'PingFang TC',sans-serif}.pnsv-links h4{font:10.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;opacity:.55;margin:14px 0 8px}.pnsv-links a,.pnsv-out{display:inline-block;margin:0 10px 8px 0;font-size:13.5px;text-decoration:none;color:inherit;opacity:.8;border-bottom:1px solid rgba(127,138,137,.5)}.pnsv-links a:hover,.pnsv-out:hover{opacity:1}";
@@ -124,9 +127,6 @@ export function docScript(o: DocScriptOptions) {
     try { id = decodeURIComponent(id); } catch { /* keep as is */ }
     document.getElementById(id)?.scrollIntoView();
   }));
-  addEventListener("message", (ev) => {
-    if (ev.source === parent && (ev.data as { pnsvPrint?: boolean })?.pnsvPrint) print();
-  });
   // keystrokes inside the frame never reach the app page
   document.addEventListener("keydown", (ev) => {
     if (!(ev.metaKey || ev.ctrlKey)) return;
@@ -194,53 +194,47 @@ export function mountDocFrame(host: HTMLElement, o: FrameHostOptions) {
   frame.name = JSON.stringify({ pnsvStore: [...seed] });
   frame.src = o.src + (o.hash ?? "");
   frame.style.cssText = "display:block;width:100%;height:100%;border:0";
+  // so that scrolling keys and ⌘P act on the document, not on this page
   frame.addEventListener("load", () => { if (o.standalone) frame.focus(); });
 
+  const mirrorHash = (hash: string) => {
+    if (!o.standalone || (hash !== "" && !hash.startsWith("#"))) return;
+    history.replaceState(null, "", location.pathname + location.search + hash);
+  };
+  const follow = (href: string) => {
+    const u = new URL(href, location.origin);
+    const prefix = `/o/${o.slug}/d/`;
+    if (u.origin !== location.origin || !u.pathname.startsWith(prefix)) return;
+    if (o.standalone) { location.href = u.href; return; }
+    let path = u.pathname.slice(prefix.length - 1);
+    try { path = decodeURIComponent(path); } catch { /* keep as sent */ }
+    if (/\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|pdf)$/i.test(path)) open(u.href, "_blank", "noopener");
+    else o.onOpen?.(path.replace(/\.(html|md)$/, ""), u.hash);
+  };
+  const store = (k: unknown, v: unknown) => {
+    if (k !== null && typeof k !== "string") return;
+    const all = read();
+    if (k === null) all.clear();
+    else if (typeof v === "string") all.set(k, v);
+    else all.delete(k);
+    const json = JSON.stringify([...all]);
+    try { if (json.length <= MAX) localStorage.setItem(storeKey, json); } catch { /* quota or blocked */ }
+  };
   const onMessage = (ev: MessageEvent) => {
     // The frame's origin is "null", like any other sandbox; only its window identifies it.
     if (ev.source !== frame.contentWindow || !ev.data || typeof ev.data !== "object") return;
     const d = ev.data as { pnsvOpen?: unknown; pnsvPalette?: unknown; pnsvHash?: unknown; pnsvStore?: { k?: unknown; v?: unknown } };
-    if (d.pnsvPalette === true) { o.onPalette?.(); return; }
-    if (typeof d.pnsvHash === "string") {
-      if (o.standalone && (d.pnsvHash === "" || d.pnsvHash.startsWith("#"))) {
-        history.replaceState(null, "", location.pathname + location.search + d.pnsvHash);
-      }
-      return;
-    }
-    if (typeof d.pnsvOpen === "string") {
-      const u = new URL(d.pnsvOpen, location.origin);
-      const prefix = `/o/${o.slug}/d/`;
-      if (u.origin !== location.origin || !u.pathname.startsWith(prefix)) return;
-      if (o.standalone) { location.href = u.href; return; }
-      let path = u.pathname.slice(prefix.length - 1);
-      try { path = decodeURIComponent(path); } catch { /* keep as sent */ }
-      if (/\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|pdf)$/i.test(path)) { open(u.href, "_blank", "noopener"); return; }
-      o.onOpen?.(path.replace(/\.(html|md)$/, ""), u.hash);
-      return;
-    }
-    if (d.pnsvStore && typeof d.pnsvStore === "object") {
-      const { k, v } = d.pnsvStore;
-      const all = read();
-      if (k === null) all.clear();
-      else if (typeof k !== "string") return;
-      else if (typeof v === "string") all.set(k, v);
-      else all.delete(k);
-      const json = JSON.stringify([...all]);
-      try { if (json.length <= MAX) localStorage.setItem(storeKey, json); } catch { /* quota or blocked */ }
-    }
+    if (d.pnsvPalette === true) o.onPalette?.();
+    else if (typeof d.pnsvHash === "string") mirrorHash(d.pnsvHash);
+    else if (typeof d.pnsvOpen === "string") follow(d.pnsvOpen);
+    else if (d.pnsvStore && typeof d.pnsvStore === "object") store(d.pnsvStore.k, d.pnsvStore.v);
   };
   const onHash = () => { if (o.standalone) frame.src = o.src + location.hash; };
-  const onKey = (ev: KeyboardEvent) => {
-    if (o.standalone && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "p") {
-      ev.preventDefault(); frame.contentWindow?.postMessage({ pnsvPrint: true }, "*");
-    }
-  };
   addEventListener("message", onMessage);
   addEventListener("hashchange", onHash);
-  addEventListener("keydown", onKey);
   host.append(frame);
   return () => {
-    removeEventListener("message", onMessage); removeEventListener("hashchange", onHash); removeEventListener("keydown", onKey);
+    removeEventListener("message", onMessage); removeEventListener("hashchange", onHash);
     frame.remove();
   };
 }

@@ -40,7 +40,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; p
   const { t } = await getDict();
   const src = await frameUrl(access.user.id, access.org, docPath);
   const mount = inline(function (o: Parameters<typeof mountDocFrame>[1]) {
-    const w = window as unknown as { pnsvMount: typeof mountDocFrame };
+    const w = globalThis as unknown as { pnsvMount: typeof mountDocFrame };
     w.pnsvMount(document.getElementById("doc")!, { ...o, hash: location.hash });
   }, { slug, src, title: rows[0].title, sandbox: DOC_SANDBOX, standalone: true });
   const home = `/o/${encodeURIComponent(slug)}`;
