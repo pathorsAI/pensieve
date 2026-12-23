@@ -6,19 +6,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-export function InviteForm({ orgId }: Readonly<{ orgId: string }>) {
+type Role = "member" | "admin" | "owner";
+
+export function InviteForm({ orgId, canInviteOwner }: Readonly<{ orgId: string; canInviteOwner: boolean }>) {
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"member" | "admin">("member");
+  const [role, setRole] = useState<Role>("member");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Input className="w-64" placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <Select value={role} onValueChange={(v) => setRole(v as "member" | "admin")}>
+      <Select value={role} onValueChange={(v) => setRole(v as Role)}>
         <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="member">member</SelectItem>
           <SelectItem value="admin">admin</SelectItem>
+          {canInviteOwner && <SelectItem value="owner">owner</SelectItem>}
         </SelectContent>
       </Select>
       <Button disabled={busy || !email} onClick={async () => {

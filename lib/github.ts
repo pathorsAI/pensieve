@@ -200,31 +200,41 @@ export async function verifyWebhook(req: Request, body: string): Promise<boolean
   return crypto.subtle.verify("HMAC", key, sig, new TextEncoder().encode(body));
 }
 
-/**
- * Which workspace, if any, already mounts a repo through this installation.
- *
- * Nothing else binds an installation to a workspace: /api/github/installations
- * can see every installation of the App, and a sync source stores whatever
- * installationId it was handed. So an installation is claimed first-come by the
- * workspace that first mounts through it, and this lookup is what stops a second
- * workspace pointing at someone else's private repos.
- */
-export async function installationOwner(installationId: string): Promise<string | null> {
-  const rows = await db
-    .select({ organizationId: schema.syncSource.organizationId })
-    .from(schema.syncSource)
-    .where(eq(schema.syncSource.installationId, installationId))
-    .limit(1);
-  return rows[0]?.organizationId ?? null;
-}
+const GH_HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "pensieve" };
+const REPO_RE = /^[a-z0-9-]+\/[a-z0-9._-]+$/i;
 
-/** Whether the installation can actually see the repo it is being asked to mount. */
-export async function installationCanSee(installationId: string, repo: string): Promise<boolean> {
-  const token = await installationToken(installationId);
-  const res = await fetch("https://api.github.com/installation/repositories?per_page=100", {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "pensieve" },
+/** The file, at the root of a repo's default branch, that says which workspace may mount it. */
+export const CLAIM_FILE = ".pensieve";
+export const claimLine = (workspaceId: string) => `workspace: ${workspaceId}`;
+
+/**
+ * How `workspaceId` may mount `repo` — the installation to read it through and
+ * GitHub's own spelling of its name, which the webhook matches exactly — or null.
+ *
+ * The App is public and its installations are global, so "the App can read this
+ * repo" says nothing about who is asking: anyone can sign up and name a repo.
+ * What a stranger cannot do is commit to it. The repo therefore has to name the
+ * workspace itself, in CLAIM_FILE on its default branch. The proof is per repo,
+ * not per installation: write access to one repo must not open its org's others.
+ *
+ * Every failure is the same null, so a caller cannot probe which private repos
+ * exist or have the App installed.
+ */
+export async function claimedInstallation(repo: string, workspaceId: string): Promise<{ installationId: string; repo: string } | null> {
+  if (!REPO_RE.test(repo) || /\/\.{1,2}$/.test(repo)) return null;
+  const found = await fetch(`https://api.github.com/repos/${repo}/installation`, {
+    headers: { ...GH_HEADERS, Authorization: `Bearer ${await appJwt()}` },
   });
-  if (!res.ok) return false;
-  const { repositories } = await res.json() as { repositories: { full_name: string }[] };
-  return repositories.some((r) => r.full_name.toLowerCase() === repo.toLowerCase());
+  if (!found.ok) return null;
+  const installationId = String(((await found.json()) as { id: number }).id);
+  const Authorization = `Bearer ${await installationToken(installationId)}`;
+  const file = await fetch(`https://api.github.com/repos/${repo}/contents/${CLAIM_FILE}`, {
+    headers: { ...GH_HEADERS, Accept: "application/vnd.github.raw+json", Authorization },
+  });
+  if (!file.ok) return null;
+  const lines = (await file.text()).split("\n").map((l) => l.trim());
+  if (!lines.includes(claimLine(workspaceId))) return null;
+  const info = await fetch(`https://api.github.com/repos/${repo}`, { headers: { ...GH_HEADERS, Authorization } });
+  if (!info.ok) return null;
+  return { installationId, repo: ((await info.json()) as { full_name: string }).full_name };
 }

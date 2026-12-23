@@ -57,6 +57,7 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
   const [insts, setInsts] = useState<Installation[] | null>(null);
   const [appMissing, setAppMissing] = useState(false);
   const [appSlug, setAppSlug] = useState<string | null>(null);
+  const [claim, setClaim] = useState<{ file: string; line: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
@@ -71,7 +72,7 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
   const load = () => {
     fetch(`/api/sources?org=${slug}`).then((r) => r.json()).then((d) => setSources(d.sources ?? []));
     fetch(`/api/github/installations?org=${encodeURIComponent(slug)}`).then((r) => r.json()).then((d) => {
-      setInsts(d.installations ?? []); setAppMissing(!!d.appMissing); setAppSlug(d.appSlug ?? null);
+      setInsts(d.installations ?? []); setAppMissing(!!d.appMissing); setAppSlug(d.appSlug ?? null); setClaim(d.claim ?? null);
     });
     fetch(`/api/domains?org=${encodeURIComponent(slug)}`).then((r) => r.json()).then((d) => {
       setDomains(d.domains ?? []); setCanManageDomains(!!d.canManage);
@@ -79,8 +80,7 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
   };
   useEffect(load, [slug]);
 
-  const allRepos = (insts ?? []).flatMap((i) => i.repos.map((r) => ({ ...r, installationId: i.installationId })));
-  const chosen = allRepos.find((r) => r.fullName === repo);
+  const allRepos = (insts ?? []).flatMap((i) => i.repos);
   const installUrl = appSlug ? `https://github.com/apps/${appSlug}/installations/new` : null;
 
   const runSync = async (syncId: string) => {
@@ -107,20 +107,26 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
       )}
       {appMissing && <Card className="mb-4"><CardContent className="pt-4 text-sm">GitHub App 未設定（缺 GITHUB_APP_* secrets）。</CardContent></Card>}
 
-      {insts && !appMissing && !allRepos.length && (
-        <Card className="mb-4"><CardContent className="pt-4 flex items-center gap-3 text-sm">
-          <span>還沒有可用的 repo——先把 GitHub App 裝到你的帳號或 org，安裝頁上就能勾選 repo。</span>
-          {installUrl && <a href={installUrl} target="_blank" rel="noreferrer">
-            <Button>Install GitHub App <ExternalLink className="size-3.5" /></Button></a>}
+      {insts && !appMissing && claim && (
+        <Card className="mb-4"><CardContent className="pt-4 text-sm leading-relaxed">
+          <p>掛新的 repo 前先做兩件事，讓 Pensieve 確認這個 repo 是你們的：</p>
+          <ol className="list-decimal pl-5 my-2">
+            <li>把 GitHub App 裝到 repo 所在的帳號或 org，並勾選這個 repo。
+              {installUrl && <a className="underline ml-1" href={installUrl} target="_blank" rel="noreferrer">
+                安裝或管理 App <ExternalLink className="inline size-3" /></a>}</li>
+            <li>在 repo 預設分支的根目錄 commit 一個 <code className="mono">{claim.file}</code> 檔，內容是：
+              <code className="mono block mt-1 select-all">{claim.line}</code></li>
+          </ol>
         </CardContent></Card>
       )}
 
-      {allRepos.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 mb-2">
-          <Popover open={open} onOpenChange={setOpen}>
+      {insts && !appMissing && (
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <Input className="w-[280px]" placeholder="owner/repo" value={repo} onChange={(e) => setRepo(e.target.value.trim())} />
+          {allRepos.length > 0 && <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-              <Button variant="outline" role="combobox" className="w-[280px] justify-between font-normal">
-                {repo || "選 repo…"}
+              <Button variant="outline" role="combobox" className="justify-between font-normal">
+                從已連接的 repo 選
                 <ChevronsUpDown className="size-3.5 opacity-50" />
               </Button>
             </PopoverTrigger>
@@ -141,26 +147,20 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
                 </CommandList>
               </Command>
             </PopoverContent>
-          </Popover>
+          </Popover>}
           <Input className="w-24" placeholder="branch" value={branch} onChange={(e) => setBranch(e.target.value)} />
           <Input className="w-44" placeholder="folder（空＝整個 repo）" value={folder} onChange={(e) => setFolder(e.target.value)} />
           <Input className="w-24" placeholder="mount" value={mount} onChange={(e) => setMount(e.target.value)} />
-          <Button disabled={!chosen || busy === "add"} onClick={async () => {
+          <Button disabled={!repo.includes("/") || busy === "add"} onClick={async () => {
             setBusy("add"); setMsg("adding…");
             const r = await fetch("/api/sources", { method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({ org: slug, repo, branch, folder, mount, installationId: chosen!.installationId }) });
+              body: JSON.stringify({ org: slug, repo, branch, folder, mount }) });
             const d = await r.json();
-            if (d.id) await runSync(d.id); else load();
+            if (d.id) await runSync(d.id); else { setMsg(`✗ ${d.error}`); load(); }
             setBusy(null);
           }}>{busy === "add" ? <Loader2 className="size-3.5 animate-spin" /> : null}Add + sync</Button>
         </div>
       )}
-      {allRepos.length > 0 && installUrl && (
-        <p className="text-xs mb-4" style={{ color: "var(--ink-3)" }}>
-          要加別的 repo？<a className="underline" href={installUrl} target="_blank" rel="noreferrer">管理 App 安裝</a>，改完回來重新整理。
-        </p>
-      )}
-
       <Table>
         <TableHeader><TableRow>
           <TableHead>repo</TableHead><TableHead>branch</TableHead><TableHead>folder</TableHead>
@@ -175,7 +175,7 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
 
       <h2 className="mt-10">Workspace access</h2>
       <p className="text-sm leading-relaxed max-w-xl mb-4" style={{ color: "var(--ink-3)" }}>
-        已驗證下列公司網域的帳號，登入時會自動加入這個 workspace。Personal workspace 仍維持私有。
+        已驗證下列公司網域的帳號，登入時會自動加入這個 workspace。只能加你自己 email 的公司網域。Personal workspace 仍維持私有。
       </p>
       <Table>
         <TableHeader><TableRow><TableHead>domain</TableHead><TableHead>auto-join</TableHead><TableHead /></TableRow></TableHeader>
