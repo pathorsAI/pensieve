@@ -117,6 +117,13 @@ export function docScript(o: DocScriptOptions) {
     send({ pnsvOpen: to.url.slice(o.appOrigin.length) });
   });
   addEventListener("hashchange", () => send({ pnsvHash: location.hash }));
+  // Now and then Chrome leaves a new cross-origin frame at the top although its URL has a fragment.
+  addEventListener("load", () => requestAnimationFrame(() => {
+    if (!location.hash || scrollY > 0) return;
+    let id = location.hash.slice(1);
+    try { id = decodeURIComponent(id); } catch { /* keep as is */ }
+    document.getElementById(id)?.scrollIntoView();
+  }));
   addEventListener("message", (ev) => {
     if (ev.source === parent && (ev.data as { pnsvPrint?: boolean })?.pnsvPrint) print();
   });
