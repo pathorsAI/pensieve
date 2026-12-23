@@ -161,10 +161,20 @@ async function docFrame(page: Page, containing = "") {
   await page.waitForSelector("iframe");
   for (let i = 0; i < 200; i++) {
     const f = page.frames().find((x) => x.parentFrame() === page.mainFrame() && x.url().includes("/v/") && decodeURIComponent(x.url()).includes(containing));
-    if (f) { await f.waitForLoadState("load"); return f; }
+    if (f) { await f.waitForLoadState("load"); await takesInput(page, f); return f; }
     await page.waitForTimeout(25);
   }
   throw new Error("the document frame never loaded");
+}
+/** For a moment after a cross-process frame appears, Chrome still sends the mouse to the page around it. */
+async function takesInput(page: Page, f: ReturnType<Page["frames"]>[number]) {
+  await f.evaluate(() => addEventListener("mousemove", () => document.documentElement.setAttribute("data-mouse", ""), { once: true }));
+  for (let i = 0; i < 200; i++) {
+    await page.mouse.move(600 + (i % 2), 300);
+    if (await f.evaluate(() => document.documentElement.hasAttribute("data-mouse"))) return;
+    await page.waitForTimeout(25);
+  }
+  throw new Error("the document frame never received the mouse");
 }
 const breached = (r: Record<string, string>) => Object.entries(r).filter(([, v]) => /bravo|"token"|<div id="doc"/i.test(v)).map(([k]) => k);
 
