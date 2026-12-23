@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { requireMember } from "@/lib/access";
 import { db } from "@/lib/db";
 import { backfillAutomaticMemberships } from "@/lib/domain-access";
-import { normalizeDomain } from "@/lib/domain";
+import { canClaimDomain, normalizeDomain } from "@/lib/domain";
 import * as schema from "@/lib/schema";
 
 const canManage = (role: string) => role === "owner" || role === "admin";
@@ -35,6 +35,12 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null) as { domain?: unknown; autoJoin?: unknown } | null;
   const domain = typeof body?.domain === "string" ? normalizeDomain(body.domain) : null;
   if (!domain) return NextResponse.json({ error: "invalid domain" }, { status: 400 });
+
+  // Turning auto-join on enrolls strangers' accounts, so it needs proof that the
+  // domain is the admin's own; turning it off never does.
+  if (body?.autoJoin !== false && !canClaimDomain(domain, access.user)) {
+    return NextResponse.json({ error: "only the company domain of your own email can auto-join" }, { status: 403 });
+  }
 
   const existing = await db.select({ organizationId: schema.organizationDomain.organizationId })
     .from(schema.organizationDomain)

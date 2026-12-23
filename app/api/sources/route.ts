@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/schema";
 import { requireMember } from "@/lib/access";
-import { syncGithubSource, installationOwner, installationCanSee } from "@/lib/github";
+import { CLAIM_FILE, claimedInstallation, claimLine, syncGithubSource } from "@/lib/github";
 
 export async function GET(req: Request) {
   const slug = new URL(req.url).searchParams.get("org") ?? "";
@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   return NextResponse.json({ sources: rows });
 }
 
-// { org, repo, branch?, folder?, mount?, installationId } → create source
+// { org, repo, branch?, folder?, mount? } → create source (the repo must name this workspace, see claimedInstallation)
 // { org, syncId } → run a sync now
 // { org, updateId, branch?, folder?, mount? } → edit then resync (prune moves old paths)
 // { org, deleteId } → remove source and every document it owns
@@ -58,25 +58,26 @@ export async function POST(req: Request) {
     }
   }
 
-  // create. repo and installationId arrive from the client, so neither can be
-  // trusted: /api/github/installations can see every installation of the App,
-  // and without these checks any member could mount another workspace's private
-  // repo into their own by pairing its id with that installation.
-  if (!body.repo || !body.installationId)
-    return NextResponse.json({ error: "repo and installationId are required" }, { status: 400 });
+  return mountRepo(access.org.id, body);
+}
 
-  const owner = await installationOwner(body.installationId);
-  if (owner && owner !== access.org.id)
-    return NextResponse.json({ error: "that installation is in use by another workspace" }, { status: 403 });
-
-  if (!(await installationCanSee(body.installationId, body.repo)))
-    return NextResponse.json({ error: "that installation cannot access that repo" }, { status: 403 });
+/**
+ * Create a source. The repo name arrives from the client and the App can read
+ * repos of every workspace's GitHub org, so the repo itself must name this workspace.
+ */
+async function mountRepo(orgId: string, body: Record<string, string>) {
+  if (!body.repo) return NextResponse.json({ error: "repo is required" }, { status: 400 });
+  const claimed = await claimedInstallation(body.repo, orgId);
+  if (!claimed) return NextResponse.json({
+    error: `cannot mount that repo: install the GitHub App on it and commit a ${CLAIM_FILE} file ` +
+      `containing "${claimLine(orgId)}" to its default branch`,
+  }, { status: 403 });
 
   const id = crypto.randomUUID();
   await db.insert(schema.syncSource).values({
-    id, organizationId: access.org.id, type: "github",
-    repo: body.repo, branch: body.branch || "main", folder: body.folder || "",
-    mount: body.mount || "/", installationId: body.installationId,
+    id, organizationId: orgId, type: "github",
+    repo: claimed.repo, branch: body.branch || "main", folder: body.folder || "",
+    mount: body.mount || "/", installationId: claimed.installationId,
   });
   return NextResponse.json({ ok: true, id });
 }

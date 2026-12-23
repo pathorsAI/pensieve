@@ -24,9 +24,10 @@ for (const stmt of await generateMigration(generateDrizzleJson({}), generateDriz
   await client.exec(stmt);
 }
 
-let currentUser: { id: string; name: string; email: string } | null = null;
+type TestUser = { id: string; name: string; email: string; emailVerified?: boolean };
+let currentUser: TestUser | null = null;
 /** Every following request is made as this user (null = signed out). */
-export function signInAs(u: { id: string; name: string; email: string } | null) { currentUser = u; }
+export function signInAs(u: TestUser | null) { currentUser = u; }
 
 mock.module("@/lib/db", () => ({ db }));
 mock.module("@/lib/auth", () => ({

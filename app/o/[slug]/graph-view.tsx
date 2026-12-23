@@ -8,6 +8,9 @@ import { SearchPalette } from "@/components/search-palette";
 import { cleanFilters, filterDocs, hasFilters, isSearchable, monthOptions, normTag, tagOptions, type FindFilters } from "@/lib/find";
 import { ShareButton } from "./share-button";
 
+// Not a legal slug, so it can never collide with a workspace in the switcher.
+const NEW_WORKSPACE = "+new";
+
 type Node = { id: string; title: string; date?: string | null; dir: string; tags: string[]; private?: boolean; x?: number; y?: number; vx?: number; vy?: number };
 type Edge = { from: string; to: string };
 type Hit = { path: string; title: string; date: string | null; tags: string[]; snippet: string; marked: string };
@@ -411,7 +414,7 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
         borderRight: sideOpen ? "1px solid var(--rule)" : "none", display: "flex", flexDirection: "column",
         transition: "width .18s ease, min-width .18s ease" }}>
         <div className="flex items-center gap-1.5 border-b px-2.5 py-2.5" style={{ borderColor: "var(--rule)" }}>
-          <Select value={slug} onValueChange={(v) => { if (v !== slug) location.href = `/o/${v}`; }}>
+          <Select value={slug} onValueChange={(v) => { if (v !== slug) location.href = v === NEW_WORKSPACE ? "/new" : `/o/${v}`; }}>
             <SelectTrigger className="flex-1 h-8 text-sm font-medium">
               <SelectValue />
             </SelectTrigger>
@@ -419,6 +422,7 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
               {(orgs.length ? orgs : [{ slug, name: orgName }]).map((o) => (
                 <SelectItem key={o.slug} value={o.slug}>{o.name}</SelectItem>
               ))}
+              <SelectItem value={NEW_WORKSPACE}>＋ 新增 workspace</SelectItem>
             </SelectContent>
           </Select>
           <Button variant="ghost" size="icon" onClick={() => setSideOpen(false)} title="收合側欄" className="size-8 shrink-0">

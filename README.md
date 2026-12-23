@@ -25,7 +25,9 @@ rendered on sync.)
   JS and images sync alongside the documents, so relative references just work.
 - **Sync** — install the Pensieve GitHub App on a repo and add sync sources
   (repo / branch / folder, each with its own mount prefix, several per
-  workspace). Pushes sync via webhook; anything deleted upstream is pruned.
+  workspace). Before a repo can be mounted it must name the workspace in a
+  `.pensieve` file on its default branch (settings shows the exact line), so
+  nobody can mount a repo they cannot commit to. Pushes sync via webhook; anything deleted upstream is pruned.
 - **Graph** — links between documents become edges — root-relative and relative
   hrefs both resolve — and every rendered page gets its backlinks injected at the
   bottom. Nothing is stored: the graph is derived from links at read time.
