@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SearchPalette } from "@/components/search-palette";
 import { cleanFilters, filterDocs, hasFilters, isSearchable, monthOptions, normTag, tagOptions, type FindFilters } from "@/lib/find";
+import { DocFrame } from "./doc-frame";
 import { ShareButton } from "./share-button";
 
 // Not a legal slug, so it can never collide with a workspace in the switcher.
@@ -131,8 +132,12 @@ function LocalGraph({ center, graph, onOpen }: Readonly<{ center: string; graph:
   return <canvas ref={ref} style={{ width: "100%", height: "100%", display: "block" }} />;
 }
 
-/** `/o/<slug>/d/<path>` — the shape of an in-workspace document link. */
-const DOC_HREF = /^\/o\/[^/]+\/d(\/.+)$/;
+/** The document path in the address bar's fragment (browsers percent-encode non-ASCII there), or null. */
+function hashPath(): string | null {
+  if (!location.hash.startsWith("#/")) return null;
+  const raw = location.hash.slice(1);
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
 
 type OpenDoc = (path: string, title: string) => void;
 
@@ -296,7 +301,7 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
   const [month, setMonth] = useState<string | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
-  const [openDoc, setOpenDoc] = useState<{ path: string; title: string } | null>(null);
+  const [openDoc, setOpenDoc] = useState<{ path: string; title: string; hash?: string } | null>(null);
   const [orgs, setOrgs] = useState<{ slug: string; name: string }[]>([]);
   const [sideOpen, setSideOpen] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -309,17 +314,14 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
   useEffect(() => { fetch("/api/orgs").then((r) => r.json()).then((d) => setOrgs(d.orgs ?? [])); }, []);
 
   useEffect(() => {
-    const onPop = () => setOpenDoc(location.hash.startsWith("#/")
-      ? { path: location.hash.slice(1), title: location.hash.slice(1).split("/").pop() ?? "" } : null);
+    const fromHash = () => { const p = hashPath(); return p ? { path: p, title: p.split("/").pop() ?? p } : null; };
+    const onPop = () => setOpenDoc(fromHash());
     addEventListener("popstate", onPop);
-    if (location.hash.startsWith("#/")) {
-      const p = location.hash.slice(1);
-      setOpenDoc({ path: p, title: p.split("/").pop() ?? p });
-    }
+    if (hashPath()) onPop();
     return () => removeEventListener("popstate", onPop);
   }, []);
 
-  // ⌘K anywhere in the workspace; the doc iframe forwards its own keystroke as a message.
+  // ⌘K anywhere in the workspace; the document frame forwards its own keystroke (DocFrame's onPalette).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen((v) => !v); }
@@ -328,29 +330,18 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    const onMsg = (e: MessageEvent) => {
-      // only our own doc iframes may drive the shell — synced HTML can embed third-party frames
-      if (e.origin !== location.origin) return;
-      if ((e.data as { pnsvPalette?: boolean })?.pnsvPalette) { setPaletteOpen(true); return; }
-      const href = (e.data as { pnsvOpen?: string })?.pnsvOpen;
-      if (!href) return;
-      const m = DOC_HREF.exec(href);
-      if (!m) return;
-      const path = m[1];
-      const title = graph?.nodes.find((n) => n.id === path)?.title ?? path;
-      history.replaceState({ doc: path }, "", `#${path}`);
-      setOpenDoc({ path, title });
-    };
-    addEventListener("message", onMsg);
-    return () => removeEventListener("message", onMsg);
-  }, [graph]);
+  /** A link clicked inside the document. */
+  const openFromDoc = (path: string, hash: string) => {
+    const title = graph?.nodes.find((n) => n.id === path)?.title ?? path;
+    history.replaceState({ doc: path }, "", `#${path}`);
+    setOpenDoc({ path, title, hash });
+  };
 
   // 補標題：deep link 進來時 hash 只有路徑
   useEffect(() => {
     if (openDoc && graph) {
       const n = graph.nodes.find((x) => x.id === openDoc.path);
-      if (n && n.title !== openDoc.title) setOpenDoc({ path: openDoc.path, title: n.title });
+      if (n && n.title !== openDoc.title) setOpenDoc({ ...openDoc, title: n.title });
     }
   }, [graph, openDoc]);
 
@@ -522,8 +513,8 @@ export function GraphView({ slug, orgName, role }: Readonly<{ slug: string; orgN
               </Button>
             </div>
             <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-              <iframe key={openDoc.path} title={openDoc.title || openDoc.path} src={`/o/${slug}/d${openDoc.path}?embed=1`}
-                style={{ flex: 1, border: 0, minWidth: 0 }} />
+              <DocFrame key={openDoc.path} slug={slug} path={openDoc.path} title={openDoc.title || openDoc.path}
+                hash={openDoc.hash} onOpen={openFromDoc} onPalette={() => setPaletteOpen(true)} />
               {graph && (
                 <div style={{ width: 264, borderLeft: "1px solid var(--rule)", display: "flex",
                   flexDirection: "column", overflowY: "auto", background: "var(--paper)" }}>

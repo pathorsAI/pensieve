@@ -29,7 +29,7 @@ rendered on sync.)
   `.pensieve` file on its default branch (settings shows the exact line), so
   nobody can mount a repo they cannot commit to. Pushes sync via webhook; anything deleted upstream is pruned.
 - **Graph** — links between documents become edges — root-relative and relative
-  hrefs both resolve — and every rendered page gets its backlinks injected at the
+  hrefs both resolve — and every rendered page gets its backlinks at the
   bottom. Nothing is stored: the graph is derived from links at read time.
 - **Search** — ⌘K anywhere in the app. Full text over title, body and tags,
   Postgres-native: a weighted `tsvector` ranked with `ts_rank_cd`, plus
@@ -72,6 +72,9 @@ bun run db:push                  # create tables
 bun run dev
 ```
 
+`bun test` includes a real-browser check of document isolation. It uses the
+installed Chrome (or `CHROME_PATH`) and is skipped, with a warning, without one.
+
 Production schema changes live in `migrations/` and are applied before the
 matching application version is deployed. The files are intentionally plain,
 idempotent SQL because existing installations predate a migration journal.
@@ -87,8 +90,20 @@ PKCS#8 (`openssl pkcs8 -topk8 -nocrypt -in app.pem`) and set
 
 ## Trust model
 
-Documents are rendered as-is on the workspace origin: workspace members are
-trusted authors. Don't sync HTML you wouldn't run in your teammates' browsers.
+Workspaces do not have to trust each other. A document is author-written HTML
+and its scripts do run, but never on the app's origin: `/o/<slug>/d/<path>` is a
+host page, and the document itself loads from `SHARE_HOST` into a sandboxed frame
+with an opaque origin (`lib/doc-frame.ts`). It has no session, cannot read an API
+response, and cannot reach into another document. Always set `SHARE_HOST` in
+production; without it only the sandbox is left.
+
+What that means for authors: `localStorage` works but is a stand-in kept per
+workspace, `document.cookie` and IndexedDB are unavailable, and players nested in
+an `<iframe>` inherit the sandbox, so each gets an "open in a new tab" link.
+A document can carry only what everyone who may read it may read: a team document
+does not show images from a private folder, nor name private documents in its
+backlinks, even to people on that folder's list.
+
 The MCP server is bound to the same membership — a connected model reads what
 the user who connected it can read. The only thing it can change is share links,
 under exactly the rules the Share button follows; documents stay read-only.

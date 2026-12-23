@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/schema";
+import { DOC_CSP } from "@/lib/doc-frame";
 import { resolveShare, referencedAssets, rewriteForShare } from "@/lib/share";
 
 /**
@@ -34,6 +35,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string;
         // only as fast as the shortest-lived copy of this response
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
+        // opened outside the landing page's frame it must stay just as isolated
+        "content-security-policy": DOC_CSP,
       },
     });
   }
@@ -53,6 +56,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string;
       // not keep rendering from an intermediary
       "cache-control": "private, max-age=60",
       "x-content-type-options": "nosniff",
+      ...(assets[0].contentType === "application/pdf" ? {} : { "content-security-policy": DOC_CSP }),
     },
   });
 }
