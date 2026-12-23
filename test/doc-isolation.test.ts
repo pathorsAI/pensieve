@@ -144,6 +144,7 @@ beforeAll(async () => {
 
   browser = await chromium.launch({ executablePath: found, headless: true });
   context = await browser.newContext();
+  context.setDefaultTimeout(10_000);
   await context.addCookies([{ name: "session", value: rita.id, url: app, sameSite: "Lax", httpOnly: true }]);
 }, 60_000);
 
@@ -153,10 +154,17 @@ const bravoShares = async () => (await db.select().from(schema.share)).filter((s
 async function openDoc(path: string): Promise<{ page: Page; doc: ReturnType<Page["frames"]>[number] }> {
   const page = await context.newPage();
   await page.goto(app + path);
-  await page.waitForFunction(() => document.querySelector("iframe"));
-  const doc = page.frames()[1];
-  await doc.waitForLoadState("load");
-  return { page, doc };
+  return { page, doc: await docFrame(page) };
+}
+/** The document's frame once it shows the document: a new frame starts on a blank page that already counts as loaded. */
+async function docFrame(page: Page, containing = "") {
+  await page.waitForSelector("iframe");
+  for (let i = 0; i < 200; i++) {
+    const f = page.frames().find((x) => x.parentFrame() === page.mainFrame() && x.url().includes("/v/") && decodeURIComponent(x.url()).includes(containing));
+    if (f) { await f.waitForLoadState("load"); return f; }
+    await page.waitForTimeout(25);
+  }
+  throw new Error("the document frame never loaded");
 }
 const breached = (r: Record<string, string>) => Object.entries(r).filter(([, v]) => /bravo|"token"|<div id="doc"/i.test(v)).map(([k]) => k);
 
@@ -236,14 +244,13 @@ describe.skipIf(!found)("documents keep working", () => {
     await page.waitForURL("**/start#end");
     await doc.locator("#abs").click();
     await page.waitForURL("**/o/aaa/d/guide/**%E9%A0%81");
-    await page.waitForFunction(() => document.querySelector("iframe"));
-    expect(await page.frames()[1].locator("p").innerText()).toBe("second page");
+    expect(await (await docFrame(page, "下一頁")).locator("p").innerText()).toBe("second page");
     await page.close();
   }, 30_000);
 
   test("a fragment in the address reaches the document", async () => {
     const { page, doc } = await openDoc("/o/aaa/d/guide/start#end");
-    expect(await doc.evaluate(() => scrollY)).toBeGreaterThan(1000);
+    await doc.waitForFunction(() => scrollY > 1000);
     await page.close();
   }, 30_000);
 
@@ -266,7 +273,7 @@ describe.skipIf(!found)("documents keep working", () => {
   test("⌘K inside the document reaches the host page", async () => {
     const { page, doc } = await openDoc("/o/aaa/d/guide/start");
     await page.evaluate(() => addEventListener("message", (e) => { if (e.data?.pnsvPalette) document.title = "palette"; }));
-    await doc.locator("#t").focus();
+    await doc.locator("#t").click();  // a real click: scripted focus does not reliably move the keyboard into a frame
     await page.keyboard.press("Control+k");
     await page.waitForFunction(() => document.title === "palette");
     await page.close();
