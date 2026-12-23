@@ -58,18 +58,24 @@ export async function POST(req: Request) {
     }
   }
 
-  // create. The repo name arrives from the client and the App can read repos of
-  // every workspace's GitHub org, so the repo itself must name this workspace.
+  return mountRepo(access.org.id, body);
+}
+
+/**
+ * Create a source. The repo name arrives from the client and the App can read
+ * repos of every workspace's GitHub org, so the repo itself must name this workspace.
+ */
+async function mountRepo(orgId: string, body: Record<string, string>) {
   if (!body.repo) return NextResponse.json({ error: "repo is required" }, { status: 400 });
-  const claimed = await claimedInstallation(body.repo, access.org.id);
+  const claimed = await claimedInstallation(body.repo, orgId);
   if (!claimed) return NextResponse.json({
     error: `cannot mount that repo: install the GitHub App on it and commit a ${CLAIM_FILE} file ` +
-      `containing "${claimLine(access.org.id)}" to its default branch`,
+      `containing "${claimLine(orgId)}" to its default branch`,
   }, { status: 403 });
 
   const id = crypto.randomUUID();
   await db.insert(schema.syncSource).values({
-    id, organizationId: access.org.id, type: "github",
+    id, organizationId: orgId, type: "github",
     repo: claimed.repo, branch: body.branch || "main", folder: body.folder || "",
     mount: body.mount || "/", installationId: claimed.installationId,
   });

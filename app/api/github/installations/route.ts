@@ -19,10 +19,12 @@ export async function GET(req: Request) {
   if (!process.env.GITHUB_APP_ID) return NextResponse.json({ installations: [], appMissing: true });
 
   const claim = { file: CLAIM_FILE, line: claimLine(access.org.id) };
-  const mine = new Set((await db
+  const rows = await db
     .select({ installationId: schema.syncSource.installationId })
     .from(schema.syncSource)
-    .where(eq(schema.syncSource.organizationId, access.org.id))).map((r) => r.installationId));
+    .where(eq(schema.syncSource.organizationId, access.org.id));
+  const mine = new Set<string>();
+  for (const r of rows) if (r.installationId) mine.add(r.installationId);
 
   const jwt = await appJwt();
   const gh = { Accept: "application/vnd.github+json", "User-Agent": "pensieve" };
@@ -31,7 +33,6 @@ export async function GET(req: Request) {
 
   const out = [];
   for (const installationId of mine) {
-    if (!installationId) continue;
     const found = await fetch(`https://api.github.com/app/installations/${installationId}`, {
       headers: { ...gh, Authorization: `Bearer ${jwt}` } });
     if (!found.ok) continue;

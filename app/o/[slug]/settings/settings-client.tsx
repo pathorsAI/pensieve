@@ -111,10 +111,10 @@ export function SettingsClient({ slug, orgName }: Readonly<{ slug: string; orgNa
         <Card className="mb-4"><CardContent className="pt-4 text-sm leading-relaxed">
           <p>掛新的 repo 前先做兩件事，讓 Pensieve 確認這個 repo 是你們的：</p>
           <ol className="list-decimal pl-5 my-2">
-            <li>把 GitHub App 裝到 repo 所在的帳號或 org，並勾選這個 repo。
-              {installUrl && <a className="underline ml-1" href={installUrl} target="_blank" rel="noreferrer">
-                安裝或管理 App <ExternalLink className="inline size-3" /></a>}</li>
-            <li>在 repo 預設分支的根目錄 commit 一個 <code className="mono">{claim.file}</code> 檔，內容是：
+            <li>把 GitHub App 裝到 repo 所在的帳號或 org，並勾選這個 repo。{" "}
+              {installUrl && <a className="underline" href={installUrl} target="_blank" rel="noreferrer">
+                安裝或管理 App{" "}<ExternalLink className="inline size-3" /></a>}</li>
+            <li>在 repo 預設分支的根目錄 commit 一個 <code className="mono">{claim.file}</code> 檔，內容是：{" "}
               <code className="mono block mt-1 select-all">{claim.line}</code></li>
           </ol>
         </CardContent></Card>
