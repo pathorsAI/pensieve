@@ -270,6 +270,16 @@ describe.skipIf(!found)("documents keep working", () => {
     }
   }, 30_000);
 
+  test("a theme chosen before isolation carries over; other old entries do not", async () => {
+    const page = await context.newPage();
+    await page.goto(app + "/blank");
+    await page.evaluate(() => { localStorage.setItem("semi-tl-theme", "light"); localStorage.setItem("old-checks", "yes"); });
+    await page.close();
+    const next = await openDoc("/o/bbb/d/plan");
+    expect(await next.doc.evaluate(() => [localStorage.getItem("semi-tl-theme"), localStorage.getItem("old-checks")])).toEqual(["light", null]);
+    await next.page.close();
+  }, 30_000);
+
   test("⌘K inside the document reaches the host page", async () => {
     const { page, doc } = await openDoc("/o/aaa/d/guide/start");
     await page.evaluate(() => addEventListener("message", (e) => { if (e.data?.pnsvPalette) document.title = "palette"; }));
@@ -278,4 +288,60 @@ describe.skipIf(!found)("documents keep working", () => {
     await page.waitForFunction(() => document.title === "palette");
     await page.close();
   }, 30_000);
+});
+
+/** Written against the share routes as they were before member documents were isolated; it must hold on both. */
+describe.skipIf(!found)("public share links are unchanged", () => {
+  const share = (body: object) => context.request.post(app + "/api/shares", { data: { org: "aaa", path: "/guide/start", ...body } });
+  const mint = async () => ((await (await share({})).json()) as { token: string }).token;
+  const shareOrigin = () => app.replace("//", "//share.");
+
+  test("a signed-out visitor sees the document, its image and CSS, and nothing else of the workspace", async () => {
+    const token = await mint();
+    expect(token).toMatch(/^[a-f0-9]{40}$/);
+    expect(await mint()).toBe(token);
+    const visitor = await browser.newContext();
+    const page = await visitor.newPage();
+    const landing = await page.goto(`${shareOrigin()}/s/${token}`);
+    expect(landing!.status()).toBe(200);
+    expect(await page.title()).toBe("Start 開始");
+    expect(await page.locator("iframe").getAttribute("src")).toBe(`/s/${token}/d/guide/start`);
+    expect(await page.locator("iframe").getAttribute("sandbox")).toBe("allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    await page.waitForLoadState("load");
+    const doc = page.frames()[1];
+    expect(await doc.evaluate(() => window.origin)).toBe("null");
+    for (const id of ["rel", "root"]) {
+      expect(await doc.evaluate((i) => (document.getElementById(i) as HTMLImageElement).naturalWidth, id)).toBe(1);
+    }
+    expect(await doc.evaluate(() => getComputedStyle(document.body).color)).toBe("rgb(1, 2, 3)");
+    // links to unshared documents stay defused, and no backlinks name them
+    expect(await doc.locator("#abs").getAttribute("href")).toBe("#");
+    expect(await doc.locator("#ext").getAttribute("target")).toBeNull();
+    expect(await doc.locator(".pnsv-links").count()).toBe(0);
+    expect(await doc.content()).not.toContain("Next page");
+    await visitor.close();
+  }, 30_000);
+
+  test("the document is sent exactly as the share rewrite leaves it", async () => {
+    const token = await mint();
+    const { rewriteForShare } = await import("../lib/share");
+    const row = (await db.select().from(schema.document)).find((d) => d.id === "aaa/guide/start")!;
+    const r = await fetch(`${shareOrigin()}/s/${token}/d/guide/start`);
+    expect(await r.text()).toBe(rewriteForShare(row.html, token));
+    expect(r.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("scope, host and revocation", async () => {
+    const token = await mint();
+    const status = async (url: string) => (await fetch(url)).status;
+    expect(await status(`${shareOrigin()}/s/${token}/d/guide/img/dot.png`)).toBe(200);
+    expect(await status(`${shareOrigin()}/s/${token}/d/guide/other`)).toBe(404);
+    expect(await status(`${shareOrigin()}/s/${token}/d/evil.svg`)).toBe(404);
+    expect(await status(`${app}/s/${token}`)).toBe(404);
+    expect(await status(`${shareOrigin()}/o/aaa/d/guide/start`)).toBe(404);
+    expect((await share({ revoke: true })).status()).toBe(200);
+    expect(await status(`${shareOrigin()}/s/${token}`)).toBe(404);
+    expect(await status(`${shareOrigin()}/s/${token}/d/guide/start`)).toBe(404);
+  });
 });

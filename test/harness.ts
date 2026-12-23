@@ -31,10 +31,19 @@ for (const stmt of await generateMigration(generateDrizzleJson({}), generateDriz
   await client.exec(stmt);
 }
 
-type TestUser = { id: string; name: string; email: string };
+type TestUser = { id: string; name: string; email: string; emailVerified?: boolean };
 let currentUser: TestUser | null = null;
 /** Every following request is made as this user (null = signed out). */
 export function signInAs(u: TestUser | null) { currentUser = u; }
+
+mock.module("@/lib/db", () => ({ db }));
+mock.module("@/lib/auth", () => ({
+  auth: { api: { getSession: async () => { const user = sessionUser(); return user ? { user, session: {} } : null; } } },
+}));
+mock.module("next/headers", () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({ get: () => undefined }),
+}));
 
 // For tests driven by a real browser: inside withCookies the session comes from
 // the request's own cookie, so what the browser chose to send is what counts.
@@ -48,12 +57,3 @@ function sessionUser(): TestUser | null {
   const id = /(?:^|;\s*)session=([^;]+)/.exec(r.headers.get("cookie") ?? "")?.[1];
   return r.users.find((u) => u.id === id) ?? null;
 }
-
-mock.module("@/lib/db", () => ({ db }));
-mock.module("@/lib/auth", () => ({
-  auth: { api: { getSession: async () => { const user = sessionUser(); return user ? { user, session: {} } : null; } } },
-}));
-mock.module("next/headers", () => ({
-  headers: async () => new Headers(),
-  cookies: async () => ({ get: () => undefined }),
-}));

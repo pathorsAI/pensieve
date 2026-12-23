@@ -169,13 +169,14 @@ export function mountDocFrame(host: HTMLElement, o: FrameHostOptions) {
     try { return new Map(JSON.parse(localStorage.getItem(storeKey) ?? "[]")); } catch { return new Map(); }
   };
   const seed = read();
-  // Light/dark choices made before documents were isolated lived directly on this origin.
-  for (const k of ["pathors-report-theme", "pensieve-theme", "vx-theme"]) {
-    try {
-      const v = localStorage.getItem(k);
-      if (v && /^[a-z]{1,12}$/.test(v) && !seed.has(k)) seed.set(k, v);
-    } catch { /* storage blocked */ }
-  }
+  // Light/dark choices made before documents were isolated lived directly on
+  // this origin. Nothing else is carried over: which workspace wrote it is unknown.
+  try {
+    for (const k of Object.keys(localStorage)) {
+      const v = localStorage.getItem(k) ?? "";
+      if (/(^|-)theme(-|$)/i.test(k) && /^[a-z]{1,12}$/.test(v) && !seed.has(k)) seed.set(k, v);
+    }
+  } catch { /* storage blocked */ }
 
   const frame = document.createElement("iframe");
   frame.title = o.title;
